@@ -123,15 +123,9 @@ pub(crate) struct Scanned {
 impl Carry {
     pub(crate) fn new(text: &str, pack: &LanguagePack) -> Self {
         let line_paragraphs = crate::text::lines_are_paragraphs(text);
-        let paragraph_break = if crate::heuristic::context::has_blank_line(text) && !line_paragraphs
-        {
-            2
-        } else {
-            1
-        };
         let hyphens = text.contains("--")
             && (dash_speech(&join_hyphens(text), pack)
-                || pack.dash_dialogue && opens_hyphen_turn(text, paragraph_break == 1));
+                || pack.dash_dialogue && opens_hyphen_turn(text, line_paragraphs));
         Self {
             open: None,
             previous_end: 0,
@@ -139,7 +133,12 @@ impl Carry {
             dashes: hyphens || dash_speech(text, pack),
             hyphens,
             line_paragraphs,
-            paragraph_break,
+            paragraph_break: if crate::heuristic::context::has_blank_line(text) && !line_paragraphs
+            {
+                2
+            } else {
+                1
+            },
         }
     }
 
@@ -226,14 +225,18 @@ fn dash_speech(text: &str, pack: &LanguagePack) -> bool {
 
 /// Whether a paragraph of `text` opens a turn with `--`, at its start or after a colon, in a
 /// language whose dialogue a dash opens. A `--` pause opens nothing, also where a wrapped line
-/// starts with it.
-fn opens_hyphen_turn(text: &str, each_line: bool) -> bool {
+/// starts with it: without blank lines, only a line that ends a sentence ends a paragraph.
+fn opens_hyphen_turn(text: &str, line_paragraphs: bool) -> bool {
+    let blank_lines = crate::heuristic::context::has_blank_line(text);
     let mut may_open = true;
     text.lines().any(|line| {
-        let before = line.trim_end();
+        let ended = line.trim_end();
         let starts = std::mem::replace(
             &mut may_open,
-            each_line || before.is_empty() || before.ends_with(':'),
+            line_paragraphs
+                || ended.is_empty()
+                || ended.ends_with(':')
+                || !blank_lines && crate::text::ends_sentence(ended),
         );
         let line = join_hyphens(line);
         starts && line.trim_start().starts_with(HYPHEN_DASH) || inner_turn(&line).is_some()

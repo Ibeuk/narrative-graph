@@ -646,8 +646,10 @@ fn two_hyphens_open_and_close_where_a_dash_does() {
         // After a colon, on the next line or inside a wrapped one.
         (Es, "Ana calló.\n\nLuis dijo:\n--No voy.\n", &["--No voy."]),
         (Es, "Ana calló.\n\nLuis se levantó\ny dijo: --No voy.\n", &["--No voy."]),
-        // No blank lines.
+        // No blank lines: a turn follows a finished line, a pause does not.
         (Es, "Ana salió.\n--Espera --dijo Luis.\n", &["--Espera --"]),
+        (Es, "Ana salió\n--sin mirar atrás-- y cerró la puerta.\n", &[]),
+        (Es, "«Espera», dijo Luis\n--sin mirarla-- y salió.\n", &["«Espera»"]),
     ];
     for &(language, text, want) in rows {
         let spoken: Vec<&str> = speech_spans(text, &opts(language))
