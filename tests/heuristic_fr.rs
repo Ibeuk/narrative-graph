@@ -266,3 +266,9 @@ fn speech_resumes_after_an_incise_until_the_paragraph_ends() {
     assert!(line.span[1] > text.find("On y va").unwrap(), "{line:?}");
     assert!(line.span[1] < text.find("partit").unwrap(), "{line:?}");
 }
+
+#[test]
+fn two_hyphens_open_a_dash_turn() {
+    let text = "-- Viens ici, dit Marc.\n\n-- Pourquoi ? demanda Élodie.\n";
+    assert_eq!(speakers(text), named(&["marc", "élodie"]));
+}

@@ -279,3 +279,9 @@ fn a_dash_that_ends_a_paragraph_closes_the_speech() {
         ]
     );
 }
+
+#[test]
+fn two_hyphens_open_a_dash_turn_and_its_tag() {
+    let text = "-- Vieni qui -- disse Marco -- e resta.\n-- Perché no -- chiese Elena.\n";
+    assert_eq!(speakers(text), some(&["marco", "elena"]));
+}

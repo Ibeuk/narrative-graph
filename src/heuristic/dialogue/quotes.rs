@@ -104,7 +104,7 @@ pub(crate) struct Carry {
     singles: Vec<[usize; 2]>,
     /// The text marks speech with an opening dash alone, whatever its language does.
     dashes: bool,
-    /// That dash is written `--`.
+    /// That dash is written `--`, as plain text writes the dash of a dash dialogue language.
     hyphens: bool,
 }
 
@@ -124,7 +124,9 @@ pub(crate) struct Scanned {
 impl Carry {
     pub(crate) fn new(text: &str, pack: &LanguagePack) -> Self {
         let line_paragraphs = crate::text::lines_are_paragraphs(text);
-        let hyphens = text.contains("--") && dash_speech(&join_hyphens(text), pack);
+        let hyphens = text.contains("--")
+            && (dash_speech(&join_hyphens(text), pack)
+                || pack.dash_dialogue && opens_hyphen_turn(text));
         Self {
             open: None,
             previous_end: 0,
@@ -220,6 +222,15 @@ fn dash_speech(text: &str, pack: &LanguagePack) -> bool {
                 .any(|word| lists(pack.speech_verbs, word))
         })
         && text.chars().filter(|&c| is_speech_mark(c)).count() < count
+}
+
+/// Whether a line of `text` opens a turn with `--`, at its start or after a colon, in a
+/// language whose dialogue a dash opens. A `--` pause inside narration opens nothing.
+fn opens_hyphen_turn(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("--") || inner_turn(&join_hyphens(line)).is_some()
+    })
 }
 
 /// `text` with every `--` as one dash of the same length in bytes, so that positions hold.

@@ -261,3 +261,26 @@ fn a_turn_opens_after_a_colon_inside_a_sentence() {
         ]
     );
 }
+
+#[test]
+fn two_hyphens_open_a_raya_turn_and_its_tag() {
+    let text = "Ana salió.\n\n--Espera --dijo Luis--. No te vayas.\n";
+    let doc = analyze(text);
+    let lines = &doc.dialogue.lines;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].speaker.as_deref(), Some("luis"));
+    assert_eq!(lines[0].spoken_spans.len(), 2, "{lines:?}");
+    let spoken: Vec<&str> = lines[0]
+        .spoken_spans
+        .iter()
+        .map(|&[from, to]| &text[from..to])
+        .collect();
+    assert!(spoken[0].contains("Espera"), "{spoken:?}");
+    assert!(spoken[1].contains("No te vayas"), "{spoken:?}");
+}
+
+#[test]
+fn two_hyphens_as_a_narration_pause_open_no_turn() {
+    let text = "Ana salió --sin mirar atrás-- y cerró la puerta.\n";
+    assert!(analyze(text).dialogue.lines.is_empty());
+}

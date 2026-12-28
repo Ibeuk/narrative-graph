@@ -285,3 +285,12 @@ fn an_enclitic_or_an_article_still_ends_a_comma_tag() {
 fn an_unresolved_pronoun_tag_names_no_one() {
     assert_eq!(speakers("— Não quero — disse ela.\n"), [None]);
 }
+
+#[test]
+fn two_hyphens_open_a_travessao_turn_and_its_tag() {
+    let text = "-- Vou embora -- disse Ana -- e não volto.\n-- Fica -- pediu Bruno.\n";
+    assert_eq!(
+        speakers(text),
+        [Some("ana".to_string()), Some("bruno".to_string())]
+    );
+}
