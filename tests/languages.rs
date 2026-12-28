@@ -636,3 +636,25 @@ fn two_hyphens_open_a_travessao_turn_and_its_tag() {
         [Some("ana".to_string()), Some("bruno".to_string())]
     );
 }
+
+#[test]
+#[rustfmt::skip]
+fn two_hyphens_open_and_close_where_a_dash_does() {
+    let rows: &[(Language, &str, &[&str])] = &[
+        // The dash that closes a turn is not a scene break.
+        (It, "-- Babbo, aiutami! --\n\nPinocchio esitò.\n", &["-- Babbo, aiutami!"]),
+        // After a colon, on the next line or inside a wrapped one.
+        (Es, "Ana calló.\n\nLuis dijo:\n--No voy.\n", &["--No voy."]),
+        (Es, "Ana calló.\n\nLuis se levantó\ny dijo: --No voy.\n", &["--No voy."]),
+        // No blank lines.
+        (Es, "Ana salió.\n--Espera --dijo Luis.\n", &["--Espera --"]),
+    ];
+    for &(language, text, want) in rows {
+        let spoken: Vec<&str> = speech_spans(text, &opts(language))
+            .unwrap()
+            .into_iter()
+            .map(|[from, to]| &text[from..to])
+            .collect();
+        assert_eq!(spoken, want, "{text:?}");
+    }
+}
