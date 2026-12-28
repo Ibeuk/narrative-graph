@@ -78,7 +78,6 @@ fn strip_honorifics<'a>(entity: &'a str, pack: &LanguagePack) -> &'a str {
     let mut rest = entity;
 
     while let Some((head, tail)) = rest.split_once(' ') {
-        // Keep the title when removing it would leave only an ambiguous lone name or particles.
         if name_word_count(tail, pack) < 2 || !is_title_word(head, tail.split(' ').next(), pack) {
             break;
         }
@@ -129,11 +128,21 @@ fn is_opener(
     if !lists(pack.sentence_openers, word) {
         return false;
     }
-    // “The Hague” and “Your Grace” keep their first word within a sentence.
     let joins = lists(pack.determiners, word)
         || lists(pack.possessive_pronouns, word)
         || lists(pack.deictic_pronouns, word);
     after_opener || opens_at(text, word_start, !joins)
+}
+
+/// “Will you sit down?” and “May I?” ask; they name nobody.
+fn asks(word: &str, rest: &str, pack: &LanguagePack) -> bool {
+    let next = rest.trim_start().split(|c: char| !c.is_alphabetic()).next();
+    matches!(word, "Will" | "May")
+        && next.is_some_and(|next| {
+            matches!(next, "I" | "you" | "we" | "there")
+                || lists(pack.pronouns, next)
+                || lists(pack.determiners, next)
+        })
 }
 
 fn push_entity(entities: &mut Vec<EntityCandidate>, run: &Run<'_>, pack: &LanguagePack) {
@@ -226,7 +235,6 @@ fn is_apostrophe(c: char) -> bool {
 /// Whether an apostrophe continues a name, as in “O'Hara” and “d'Arcy” but not “JUDY'S”.
 fn joins_name(text: &str, at: usize, c: char, pack: &LanguagePack) -> bool {
     if c == '.' {
-        // Italian feminine abbreviations: Sig.ra, Sig.na, Dott.ssa, Prof.ssa.
         let head = text[..at].rsplit(|c: char| !c.is_alphabetic()).next();
         return matches!(
             (
@@ -385,7 +393,6 @@ fn extract_capitalized_entities(text: &str, pack: &LanguagePack) -> Vec<EntityCa
     let mut word_start = None;
     let mut line_breaks = 0;
     let mut wrapped = false;
-    // The last word opened its sentence and was not part of a name.
     let mut after_opener = false;
 
     let sentinel = std::iter::once((text.len(), ' '));
@@ -418,6 +425,8 @@ fn extract_capitalized_entities(text: &str, pack: &LanguagePack) -> Vec<EntityCa
                 && (is_pronoun(word, pack)
                     && !lists(pack.possessive_pronouns, word)
                     && !(word == "I" && c == '.')
+                    || word == "O" && c != '.'
+                    || c.is_whitespace() && asks(word, &text[byte_pos..], pack)
                     || is_opener(text, word, start, after_opener, pack));
             after_opener = opener && !lists(pack.determiners, word) && c.is_whitespace();
             let noun = name
@@ -439,7 +448,6 @@ fn extract_capitalized_entities(text: &str, pack: &LanguagePack) -> Vec<EntityCa
             }
         }
         line_breaks += usize::from(c == '\n');
-        // Emphasis can fall within a titled name: “Miss _Bennet_”.
         let markup = matches!(c, '_' | '*') && run.is_title(pack);
         if is_hard_break(c) && !markup || dash || line_breaks > 1 {
             run.close(&mut entities, pack);
@@ -549,7 +557,6 @@ fn match_phrase(text: &str, start: usize, key: &str) -> Option<usize> {
     let mut want = key.chars();
 
     for got in text[start..].chars() {
-        // Consume a lowercase expansion fully before accepting its source character.
         for lowered in got.to_lowercase() {
             if want.next()? != lowered {
                 return None;

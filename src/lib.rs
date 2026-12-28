@@ -32,7 +32,7 @@ mod voice;
 
 pub use calibration::{rule_calibration, CalibrationGroup, RuleCalibration};
 #[cfg(feature = "model")]
-pub use dialogue_model::{DialogueManifest, DialogueModel, JoinWeights};
+pub use dialogue_model::{read_document, DialogueManifest, DialogueModel, JoinWeights};
 pub use error::{NarrativeGraphError, Result};
 pub use evidence::{
     EarlierStateMatch, EvidenceAnchor, EvidenceCoverage, OwnedDialogueResponse, OwnedProposition,
@@ -73,17 +73,17 @@ pub use types::{
     Conflict, ConflictKind, Dialogue, DialogueLine, DialogueResponse, DialogueResponseKind,
     DocumentAnalysis, EventCandidate, EventKind, FactEvidence, FactOccurrence, Factuality,
     FamilyLink, Gender, KnowledgeFact, KnowledgeKind, Language, LockEvidence, LockState,
-    MentionEvidence, MentionKind, Modality, NamesDialogueAnalysis, Options, Polarity, Proposition,
-    PropositionArgument, PropositionKind, PropositionLink, PropositionLinkKind,
-    PropositionQualifier, PropositionQualifierKind, PropositionRule, Rejection, RelationshipState,
-    ResolvedAddressee, ResolvedMention, ResolvedSpeaker, Selection, SemanticRole, TransferEvidence,
-    TripleCandidate,
+    MentionEvidence, MentionKind, Modality, NamesDialogueAnalysis, Options, Polarity,
+    PossibleSpeaker, Proposition, PropositionArgument, PropositionKind, PropositionLink,
+    PropositionLinkKind, PropositionQualifier, PropositionQualifierKind, PropositionRule,
+    Rejection, RelationshipState, ResolvedAddressee, ResolvedMention, ResolvedSpeaker, Selection,
+    SemanticRole, TransferEvidence, TripleCandidate,
 };
 pub use voice::{VoiceEvidence, VoiceMode, VoiceResolution, VoiceRole, VoiceRoleKind};
 
 #[cfg(feature = "node-api")]
 pub mod napi_bindings;
 
-// `wasm` is independent of `model` (decision D15): the model stack is not built for wasm32.
+// `wasm` is independent of `model`: the model stack is not built for wasm32.
 #[cfg(feature = "wasm")]
 pub mod wasm_bindings;

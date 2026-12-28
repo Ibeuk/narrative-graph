@@ -1,6 +1,8 @@
 /target
 
 /node_modules
+# The dialogue model is a release file; the npm package is packed with it.
+/dialogue-model/
 *.node
 !index.js
 index.d.ts
@@ -27,6 +29,8 @@ __pycache__/
 
 .claude/
 # Playwright CLI output (may contain credentials)
+.agents/
+.playwright/
 .playwright-cli/
 
 # Private training data and labels: never commit

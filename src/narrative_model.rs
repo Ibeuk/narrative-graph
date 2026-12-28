@@ -1122,6 +1122,7 @@ mod tests {
             supplied: false,
             confidence: None,
             listener_confidence: None,
+            possible_speakers: Vec::new(),
         };
         let dialogue = crate::types::Dialogue {
             lines: vec![line(hush), line((run.0, run.1 - 1))],
@@ -1156,6 +1157,7 @@ mod quotation_overlap_tests {
                     supplied: false,
                     confidence: None,
                     listener_confidence: None,
+                    possible_speakers: Vec::new(),
                 })
                 .collect(),
             ..Default::default()
@@ -1242,24 +1244,5 @@ mod quotation_overlap_tests {
             changed > 50,
             "too few cases mixed spoken and unreported quotes"
         );
-    }
-
-    /// Wall-clock only; run with `--ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn quotations_with_many_spoken_spans() {
-        for n in [30_000usize, 60_000, 120_000] {
-            let mut text = " ".repeat(n);
-            text.push_str(&"\"a\" ".repeat(n));
-            let spoken: Vec<(usize, usize)> = (0..n).map(|i| (i, i + 1)).collect();
-            let dialogue = dialogue(&spoken);
-            let started = std::time::Instant::now();
-            let found = quotations(&text, &dialogue);
-            eprintln!(
-                "quotations: {n} spoken, {} spans, {:?}",
-                found.len(),
-                started.elapsed()
-            );
-        }
     }
 }
