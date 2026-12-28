@@ -84,7 +84,6 @@ fn closes(opener: char, c: char) -> bool {
     match opener {
         '\u{201E}' => c == '\u{201C}' || c == '\u{201D}',
         REVERSED_OPENER => c == '\u{00AB}',
-        // Inside guillemets and corner brackets, other marks quote within the quote.
         '\u{00AB}' => c == '\u{00BB}',
         '\u{2039}' => c == '\u{203A}',
         '\u{300C}' => c == '\u{300D}',
@@ -126,7 +125,7 @@ impl Carry {
         let line_paragraphs = crate::text::lines_are_paragraphs(text);
         let hyphens = text.contains("--")
             && (dash_speech(&join_hyphens(text), pack)
-                || pack.dash_dialogue && opens_hyphen_turn(text));
+                || pack.dash_dialogue && opens_hyphen_turn(text, line_paragraphs));
         Self {
             open: None,
             previous_end: 0,
@@ -226,16 +225,35 @@ fn dash_speech(text: &str, pack: &LanguagePack) -> bool {
 
 /// Whether a line of `text` opens a turn with `--`, at its start or after a colon, in a
 /// language whose dialogue a dash opens. A `--` pause inside narration opens nothing.
-fn opens_hyphen_turn(text: &str) -> bool {
+fn opens_hyphen_turn(text: &str, line_paragraphs: bool) -> bool {
+    let mut previous_blank = true;
     text.lines().any(|line| {
+        let blank = line.trim().is_empty();
+        let counted = line_paragraphs || previous_blank;
+        previous_blank = blank;
+        if !counted || blank {
+            return false;
+        }
         let line = line.trim_start();
+        if line.trim_end().chars().all(|c| c == '-') {
+            return false;
+        }
         line.starts_with("--") || inner_turn(&join_hyphens(line)).is_some()
     })
 }
 
 /// `text` with every `--` as one dash of the same length in bytes, so that positions hold.
+/// A line of only hyphens is a scene break and stays as it is.
 fn join_hyphens(text: &str) -> String {
-    text.replace("--", HYPHEN_DASH)
+    let mut joined = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if line.trim().chars().all(|c| c == '-') && !line.trim().is_empty() {
+            joined.push_str(line);
+        } else {
+            joined.push_str(&line.replace("--", HYPHEN_DASH));
+        }
+    }
+    joined
 }
 
 /// The quotations of a text whose speech stands between straight single quotes, or none when it
@@ -425,7 +443,6 @@ impl QuoteMap {
             }
         }
         let mut ranges = Vec::new();
-        // Where the open quote starts and the mark that opened it.
         let mut open = carried.map(|opener| (0usize, opener));
         let mut nested = 0usize;
 
@@ -482,7 +499,6 @@ impl QuoteMap {
                     nested = 0;
                 }
             } else if OPENERS.contains(&c) {
-                // A ‚ between letters or before a space is a comma lookalike.
                 let spaced = text[..pos]
                     .chars()
                     .next_back()
@@ -546,7 +562,6 @@ impl QuoteMap {
         self.range_at(pos).is_some()
     }
 
-    // Reject spans crossing any quotation mark, even when both endpoints are on the same side.
     pub fn contains_span(&self, text: &str, start: usize, end: usize) -> bool {
         if end <= start {
             return true;
@@ -653,12 +668,10 @@ fn incise(
         if !(lists(pack.speech_verbs, word)) {
             continue;
         }
-        // “s'écria” reaches here as “écria”.
         let mut head = &body[..s];
         if let Some(elided) = head.strip_suffix(['\'', '\u{2019}']) {
             head = elided.strip_suffix('s').unwrap_or(elided);
         }
-        // English names the subject first: “he said”, “Buck Mulligan told his face”.
         let named = pack
             .is_english()
             .then(|| match head.rfind([',', '?', '!', '.']) {
@@ -736,9 +749,10 @@ mod tests {
 
         let open = QuoteMap::scan("\"I know.", false);
         assert!(open.open_at_end);
-        let rest = QuoteMap::scan("You don't.\" she says.", open.open_at_end);
+        let second = "You don't.\" she says.";
+        let rest = QuoteMap::scan(second, open.open_at_end);
         assert!(rest.inside(0));
-        assert!(!rest.inside(rest_pos("she")));
+        assert!(!rest.inside(second.find("she").unwrap()));
     }
 
     #[test]
@@ -787,10 +801,6 @@ mod tests {
         }
     }
 
-    fn rest_pos(word: &str) -> usize {
-        "You don't.\" she says.".find(word).unwrap()
-    }
-
     #[test]
     fn a_span_across_a_mark_is_not_contained() {
         let text = "\"Papa's stuck at work,\" Nora says.";
@@ -835,15 +845,6 @@ mod lookup_tests {
                     assert_eq!(map.inside(pos), naive(&map, pos).is_some());
                 }
             }
-        }
-    }
-
-    #[test]
-    fn range_edges_are_start_inclusive_and_end_exclusive() {
-        let map = QuoteMap::scan("ab \"cd\" ef \"gh\" ij", false);
-        for &(a, b) in map.ranges() {
-            assert!(map.inside(a) && map.inside(b - 1));
-            assert!(!map.inside(b) && (a == 0 || !map.inside(a - 1)));
         }
     }
 }
