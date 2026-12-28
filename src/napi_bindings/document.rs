@@ -41,6 +41,8 @@ pub struct DocumentTask {
     evidence: Option<NapiResolvedEvidence>,
     #[cfg(feature = "model")]
     model: Option<std::sync::Arc<crate::DialogueModel>>,
+    #[cfg(feature = "model")]
+    package: Option<std::path::PathBuf>,
 }
 
 impl DocumentTask {
@@ -56,12 +58,20 @@ impl DocumentTask {
             evidence,
             #[cfg(feature = "model")]
             model: None,
+            #[cfg(feature = "model")]
+            package: None,
         })
     }
 
     #[cfg(feature = "model")]
     pub(super) fn with_model(mut self, model: std::sync::Arc<crate::DialogueModel>) -> Self {
         self.model = Some(model);
+        self
+    }
+
+    #[cfg(feature = "model")]
+    pub(super) fn with_installed_model(mut self, package: std::path::PathBuf) -> Self {
+        self.package = Some(package);
         self
     }
 }
@@ -72,6 +82,13 @@ impl Task for DocumentTask {
 
     fn compute(&mut self) -> napi::Result<Self::Output> {
         let context = to_context(&self.text, self.evidence.take())?;
+        #[cfg(feature = "model")]
+        if self.options.language == crate::Language::English {
+            if let Some(package) = self.package.take() {
+                self.model = crate::DialogueModel::installed_beside(Some(package))
+                    .map_err(super::speaker::model_failure)?;
+            }
+        }
         #[cfg(feature = "model")]
         let context = match &self.model {
             Some(model) => model
@@ -107,13 +124,11 @@ pub struct NapiReaderQuote {
 pub struct NapiReaderEvidence {
     pub identities: Vec<NapiReaderIdentity>,
     pub quotes: Vec<NapiReaderQuote>,
-    /// Answers to `readerQuestionsNapi`, when they were asked.
     pub answers: Option<Vec<NapiReaderAnswer>>,
 }
 
 #[napi(object)]
 pub struct NapiReaderAnswer {
-    /// The range of the reader's quotation.
     #[napi(ts_type = "[number, number]")]
     pub span: Vec<f64>,
     /// The log probability of Graph's speaker less that of the reader's own, averaged over both prompts.
@@ -130,7 +145,6 @@ pub struct NapiReaderChoice {
     pub reader: String,
 }
 
-/// A stretch of the text with the speakers that Graph and the reader agree on written in, and numbered lines to choose a speaker for.
 #[napi(object)]
 pub struct NapiReaderQuestion {
     pub instructions: String,
@@ -203,7 +217,6 @@ impl Task for ReaderDialogueTask {
     }
 }
 
-/// Reconcile an external reader's dialogue with Graph on the worker pool. All ranges use UTF-16.
 #[napi(ts_return_type = "Promise<NapiReaderDialogue>")]
 pub fn analyze_reader_dialogue_napi(
     text: String,
@@ -259,7 +272,6 @@ impl Task for ReaderQuestionsTask {
     }
 }
 
-/// What to ask an external reader about the lines whose speaker it and Graph disagree on. Put its choices in `answers` and call `analyzeReaderDialogueNapi` with the same evidence. All ranges use UTF-16.
 #[napi(ts_return_type = "Promise<Array<NapiReaderQuestion>>")]
 pub fn reader_questions_napi(
     text: String,
@@ -328,7 +340,6 @@ fn reader_from_utf16(
     })
 }
 
-/// Read character mentions and attributed dialogue lines without events or relations.
 #[napi]
 pub fn analyze_names_and_dialogue_napi(
     text: String,
@@ -342,7 +353,6 @@ pub fn analyze_names_and_dialogue_napi(
     Ok(to_napi_names_dialogue(result, &offsets))
 }
 
-/// A source token with a UTF-16 range and an index into the same token array.
 #[napi(object)]
 pub struct NapiSyntaxToken {
     #[napi(ts_type = "[number, number]")]
@@ -414,7 +424,6 @@ pub struct NapiDocumentAnalysis {
     pub attributes: Vec<NapiAttributeEvidence>,
     pub propositions: Vec<NapiProposition>,
     pub proposition_links: Vec<NapiPropositionLink>,
-    /// What turns and scenes show beyond who speaks. English only.
     pub story: NapiStory,
 }
 
@@ -430,10 +439,8 @@ pub struct NapiProposition {
     pub kind: String,
     #[napi(ts_type = "import('./bindings/PropositionRule.js').PropositionRule")]
     pub rule: String,
-    /// Source clause in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub span: Vec<u32>,
-    /// Predicate anchor in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub predicate: Vec<u32>,
     pub arguments: Vec<NapiPropositionArgument>,
@@ -446,7 +453,6 @@ pub struct NapiProposition {
     pub modality: String,
     pub speaker: Option<String>,
     pub listener: Option<String>,
-    /// Associated utterance in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub utterance: Option<Vec<u32>>,
 }
@@ -455,7 +461,6 @@ pub struct NapiProposition {
 pub struct NapiPropositionQualifier {
     #[napi(ts_type = "import('./bindings/PropositionQualifierKind.js').PropositionQualifierKind")]
     pub kind: String,
-    /// Qualifying expression in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub cue: Vec<u32>,
 }
@@ -464,7 +469,6 @@ pub struct NapiPropositionQualifier {
 pub struct NapiPropositionArgument {
     #[napi(ts_type = "import('./bindings/SemanticRole.js').SemanticRole")]
     pub role: String,
-    /// Argument phrase in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub span: Vec<u32>,
     pub entity: Option<String>,
@@ -474,13 +478,10 @@ pub struct NapiPropositionArgument {
 pub struct NapiPropositionLink {
     #[napi(ts_type = "import('./bindings/PropositionLinkKind.js').PropositionLinkKind")]
     pub kind: String,
-    /// Source predicate anchor in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub from: Vec<u32>,
-    /// Target predicate anchor in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub to: Vec<u32>,
-    /// Link cue in UTF-16 code units.
     #[napi(ts_type = "[number, number]")]
     pub cue: Vec<u32>,
 }
@@ -491,7 +492,6 @@ pub struct NapiLockEvidence {
     pub state: String,
     pub actor: Option<String>,
     pub object: String,
-    /// The object phrase in UTF-16 code units.
     pub object_span: Vec<u32>,
     pub span: Vec<u32>,
     pub trigger: Vec<u32>,
@@ -502,7 +502,6 @@ pub struct NapiTransferEvidence {
     pub giver: String,
     pub receiver: String,
     pub object: String,
-    /// The object phrase in UTF-16 code units.
     pub object_span: Vec<u32>,
     pub span: Vec<u32>,
     pub trigger: Vec<u32>,
@@ -513,7 +512,6 @@ pub struct NapiAttributeEvidence {
     pub subject: String,
     pub attribute: String,
     pub value: String,
-    /// The value in UTF-16 code units.
     pub value_span: Vec<u32>,
     pub span: Vec<u32>,
 }
@@ -522,7 +520,6 @@ pub struct NapiAttributeEvidence {
 pub struct NapiDialogue {
     pub lines: Vec<NapiDialogueLine>,
     pub responses: Vec<NapiDialogueResponse>,
-    /// Lines with an unknown speaker or listener.
     pub unattributed: u32,
 }
 
@@ -545,18 +542,23 @@ pub struct NapiDialogueResponse {
 pub struct NapiDialogueLine {
     pub speaker: Option<String>,
     pub listener: Option<String>,
-    /// The utterance's bounding span in UTF-16 code units.
     pub span: Vec<u32>,
-    /// Quoted spans in UTF-16 code units.
     pub spoken_spans: Vec<Vec<u32>>,
-    /// The speech tag naming the speaker, in UTF-16 code units.
     pub tag_span: Option<Vec<u32>>,
     /// The speaker came from the caller's evidence, not from the text.
     pub supplied: bool,
     /// The chance, from 0 to 1, that `speaker` is right, where it has been measured.
     pub confidence: Option<f64>,
-    /// How likely `listener` is right, where the reader weighed it.
     pub listener_confidence: Option<f64>,
+    /// `speaker` and the next likeliest person, where the text leaves it open between the two.
+    /// Empty on every other line.
+    pub possible_speakers: Vec<NapiPossibleSpeaker>,
+}
+
+#[napi(object)]
+pub struct NapiPossibleSpeaker {
+    pub speaker: String,
+    pub confidence: f64,
 }
 
 #[napi(object)]
@@ -565,9 +567,7 @@ pub struct NapiKnowledgeFact {
     pub actor: String,
     pub recipient: Option<String>,
     pub topic: Option<String>,
-    /// Full statement in UTF-16 code units.
     pub span: Vec<u32>,
-    /// Topic or proposition in UTF-16 code units.
     pub content: Vec<u32>,
 }
 
@@ -575,9 +575,7 @@ pub struct NapiKnowledgeFact {
 pub struct NapiCharacterMention {
     pub id: String,
     pub kind: String,
-    /// `[start, end)` in UTF-16 code units.
     pub span: Vec<u32>,
-    /// How likely the words mean this person, where the reader weighed it.
     pub confidence: Option<f64>,
 }
 
@@ -606,17 +604,14 @@ pub struct NapiFactOccurrence {
     pub factuality: String,
     #[napi(ts_type = "import('./bindings/Modality.js').Modality")]
     pub modality: String,
-    /// The character who makes the claim, when it is not the narration's.
     pub speaker: Option<String>,
     pub evidence: Option<NapiFactEvidence>,
 }
 
-/// The source text behind one relation, in UTF-16 code units.
 #[napi(object)]
 pub struct NapiFactEvidence {
     #[napi(ts_type = "[number, number]")]
     pub sentence: Vec<u32>,
-    /// The words that state the relation.
     #[napi(ts_type = "[number, number]")]
     pub cue: Vec<u32>,
     pub subject: NapiMentionEvidence,
@@ -629,7 +624,6 @@ pub struct NapiMentionEvidence {
     pub span: Vec<u32>,
     #[napi(ts_type = "import('./bindings/MentionKind.js').MentionKind")]
     pub kind: String,
-    /// The caller's confidence when its evidence identified this mention.
     pub supplied: Option<f64>,
 }
 
@@ -639,9 +633,7 @@ pub struct NapiEventCandidate {
     pub actor: String,
     pub target: Option<String>,
     pub location: Option<String>,
-    /// `[start, end)` in UTF-16 code units.
     pub span: Vec<u32>,
-    /// Trigger words in UTF-16 code units.
     pub trigger: Vec<u32>,
 }
 
@@ -816,6 +808,14 @@ fn to_napi_dialogue(dialogue: Dialogue, offsets: &Utf16Offsets) -> NapiDialogue 
                 supplied: line.supplied,
                 confidence: line.confidence.map(f64::from),
                 listener_confidence: line.listener_confidence.map(f64::from),
+                possible_speakers: line
+                    .possible_speakers
+                    .into_iter()
+                    .map(|possible| NapiPossibleSpeaker {
+                        speaker: possible.speaker,
+                        confidence: possible.confidence.into(),
+                    })
+                    .collect(),
             })
             .collect(),
     }

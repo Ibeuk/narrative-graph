@@ -22,6 +22,7 @@ use crate::types::{
     TransferEvidence, TripleCandidate,
 };
 use crate::{NarrativeGraphError, Result, SyntaxInference, SyntaxToken};
+use dialogue::resolver::patterns::Mark;
 pub(crate) use events::calendar_relation;
 use pack::LanguagePack;
 use std::borrow::Cow;
@@ -29,7 +30,9 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use context::Context;
+#[cfg(feature = "model")]
 pub(crate) use context::Decision;
+pub(crate) use dialogue::resolver::reread::WORTH_NAMING;
 #[cfg(feature = "model")]
 pub(crate) use dialogue::resolver::Rereading;
 pub use dialogue::resolver::{Resolution, ResolutionTrace};
@@ -352,6 +355,7 @@ fn analyze_document_with_scope(
     trace: Option<&mut ResolutionTrace>,
     scope: DocumentScope,
 ) -> Result<DocumentAnalysis> {
+    let guess = trace.is_none() && !trained_speech;
     let mut evidence = DocumentEvidence {
         resolution,
         merging,
@@ -447,6 +451,7 @@ fn analyze_document_with_scope(
     context.proceed()?;
     if scope == DocumentScope::NamesAndDialogue {
         context.attribute_addressees(&mut document, opts);
+        dialogue::guesses::finish(&mut document, guess);
         return Ok(document);
     }
     let joint_syntax = syntax
@@ -504,6 +509,7 @@ fn analyze_document_with_scope(
     document.timeline = emitted.iter().map(Emitted::occurrence).collect();
     emitted.retain(|fact| fact.selected(opts.selection));
     document.analysis = analysis_from_candidates(emitted);
+    dialogue::guesses::finish(&mut document, guess);
     Ok(document)
 }
 
@@ -731,7 +737,6 @@ fn collect_candidates(
     }
     let mut emitted = emit(found, min_confidence);
     settle(&mut emitted, opts, &BTreeMap::new());
-    // The document reader keeps every claim for its timeline.
     if !documented {
         emitted.retain(|fact| fact.selected(opts.selection));
     }
@@ -1140,6 +1145,28 @@ const MEANS_LISTENER: f32 = 0.95;
 /// A listener less likely than this is not named.
 const WORTH_HEARING: f32 = 0.5;
 
+/// Everyone named or meant in the text, in its order, each under the name kept for them.
+fn marks<'a>(
+    document: &entities::coreference::Document<'_>,
+    mentions: &'a [Vec<entities::EntityCandidate>],
+    joins: &'a BTreeMap<String, String>,
+) -> Vec<Mark<'a>> {
+    let mut marks: Vec<_> = document
+        .sentences
+        .iter()
+        .zip(mentions)
+        .flat_map(|(sentence, mentions)| {
+            mentions.iter().map(|m| Mark {
+                span: [sentence.start + m.start, sentence.start + m.end],
+                who: joins.get(&m.normalized).unwrap_or(&m.normalized),
+                pronoun: m.pronoun,
+            })
+        })
+        .collect();
+    marks.sort_by_key(|m| (m.span[0], std::cmp::Reverse(m.span[1])));
+    marks
+}
+
 /// Decide whom each line is spoken to, who says the lines beside it in that light, and who each “he”
 /// and “she” means. A likely pronoun replaces
 /// what the sentence rules chose, and the rest are only reported with their chance.
@@ -1177,7 +1204,10 @@ fn read_people(
             .map(Iterator::collect)
             .collect();
         let trace = evidence.hypotheses.as_mut().map(|t| &mut t.rereading[..]);
-        let said = reading.reconsider(lines, &heard, trace, threads)?;
+        let marks = pack
+            .is_english()
+            .then(|| marks(document, mentions, &evidence.joins));
+        let said = reading.reconsider(text, lines, marks.as_deref(), &heard, trace, threads)?;
         earlier = Some(referents::listeners::Earlier { said, heard });
     }
     supplied.decide(lines, earlier.as_mut().map(|earlier| &mut earlier.said));
@@ -1241,7 +1271,6 @@ fn read_people(
                     entities.remove(at);
                 }
             },
-            // Words such as “her mother” already stand for someone.
             Some(_) => continue,
             None => {
                 if let Some((who, _)) = stated {
@@ -1301,7 +1330,6 @@ fn read_speech_pronouns(
             .map(|chance| (chance * MEANS_LISTENER * 1_000.0).round() / 1_000.0);
         let listener = line.listener.as_deref().zip(you);
         for &[from, to] in &line.spoken_spans {
-            // “She says, I hate you” repeats what somebody else said.
             let own = retelling(&text[from..to]).map_or(to, |at| from + at);
             for word in text[from..own].split(|c: char| !c.is_alphabetic()) {
                 let found = if pack::lists(pack.first_person_pronouns, word)
@@ -1315,7 +1343,6 @@ fn read_speech_pronouns(
                 };
                 let start = word.as_ptr() as usize - text.as_ptr() as usize;
                 let at = [start, start + word.len()];
-                // Someone else's “I” stands in a quotation within the quotation.
                 let first = evidence.nested.partition_point(|span| span[1] <= at[0]);
                 let quoted = evidence.nested.get(first).filter(|span| span[0] <= at[0]);
                 if quoted.is_some_and(|inner| from < inner[0]) {
@@ -1421,7 +1448,6 @@ impl Reading<'_> {
     fn part(&self, range: std::ops::Range<usize>) -> Result<Part> {
         let mut part = Part::default();
         let mut propositions = events::Reader::new(self.recovered);
-        // A connective can point back to the sentence before, so read that one again.
         let mut reread = 0;
         if let Some(before) = range
             .start
@@ -1504,7 +1530,6 @@ impl Reading<'_> {
                 entities
                     .iter()
                     .chain(sentence.descriptions())
-                    // “Our father” is the narrator's father, but “our” is not the narrator.
                     .filter(|mention| !(mention.pronoun && pack::is_shared_pronoun(&mention.text)))
                     .filter_map(|mention| {
                         let kind =

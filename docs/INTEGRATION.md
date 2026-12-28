@@ -340,16 +340,6 @@ state.
 content comparison. Use each occurrence's original predicate and source
 revision as its identity.
 
-### Narrative Lens
-
-The frozen projector consumes `events`, `knowledge`, and `timeline`.
-Upgrading the package alone preserves that path. A proposition-aware
-projector needs to map explicit supported roles and link endpoints to Lens
-facts and premises, retain attribution and stance, and resolve each anchor
-to an exact scene-local source span. Keep the inference engine unchanged
-when evaluating the projection. The evaluation harness exercises the
-existing annotation input as a separate mapping condition. [Evaluation](./EVALUATION.md)
-
 ### Supplying coreference and speakers
 
 Pass identities resolved elsewhere, such as `narrative-multitask` output, as the
@@ -368,6 +358,32 @@ replaces a guess. A speech tag always stands. A name must match one
 character the text or options already establish. `evidence.subject.supplied` and
 `dialogue.lines[].supplied` show where they were used. The CLI reads the same
 object from `--resolved FILE`, with UTF-8 byte offsets.
+
+### Guesses and two possible speakers
+
+A line gets a speaker when somebody is likely enough. On 182 development passages the speakers were
+right this often:
+
+| `confidence` | Meaning | Graph alone | With the dialogue model |
+|---|---|---:|---:|
+| 0.85 and more | an answer to rely on | 95% | 96% |
+| 0.70 to 0.85 | likely | 78% | 76% |
+| 0.50 to 0.70 | the likeliest of several | 63% | 70% |
+| 0.35 to 0.50 | uncertain | 53% | 56% |
+| below 0.35 | a guess | 37% | 44% |
+
+A line without a speaker had nobody likely enough even for a guess.
+
+`DialogueLine::is_guess` is true for the guesses. To leave them out, treat such a line as one without
+a speaker. Graph alone adds its guesses last, so no listener, pronoun, fact or other line is drawn
+from them, and a reader's answer always replaces one. The dialogue model's guesses count as its
+answers, and the rest of the reading follows from them.
+
+`possible_speakers` (`possibleSpeakers` in Node) names two people, the likelier first, where the
+second has a chance of at least 0.15. The first is always the line's `speaker`. The person spoken to
+is never one of them. An editor can offer both names for a click. On development passages one of the
+two is right on 75% of such lines with Graph alone and on 84% with the dialogue model. The first
+alone is right on 55% and 68%.
 
 ### Uncertain speakers
 
@@ -471,18 +487,18 @@ text or evidence changed and returns `{ read, added, changed, removed }`. Apply
 text before them changes, so an edited chapter can report facts as `changed` for
 position alone. In Rust, use `Series::refresh_all`, or `refresh_chapter` for one.
 
-### StoryLogic
+### Storing evidence
 
-Use a release that includes the documented document-analysis fields.
-The existing paragraph importer gates document analysis on its legacy
-knowledge and state-end prefilters. Read propositions through the document
-path independently of those prefilters. Persist the source key, revision,
-window origin, and local spans. If the importer chunks a paragraph into
-smaller parts, analyze the complete paragraph to retain supported
-cross-sentence links. Translate both endpoints before storing them. Enable
-automatic use of a new role or link only when its projection is validated
-for reader visibility and temporal scope.
+Store the source key, its revision, the window's origin and the local spans with every record. If an
+importer cuts a paragraph into smaller parts, analyze the complete paragraph, since links can cross
+sentences, and translate both endpoints before storing them. When markup is masked before the call,
+spans address the masked text, so keep the map back to the source. Install saved evidence only if the
+source revision still matches.
 
+To see why a line got its speaker, run `narrative-graph document manuscript.txt --speaker-candidates`.
+It prints the document and one trace row per line, matched by `span`: `candidates` holds character ids
+with their features, a null id stands for no answer, and `reporting_subject` marks the subject of the
+reporting clause.
 
 ## Story evidence
 
@@ -508,8 +524,6 @@ confidence yet, so treat an entry as evidence to check against its span.
 
 ### Reading voice, causality and knowledge together
 
-[Consumer contracts](./GRAPH_CONSUMERS.md)
-
 Use `DocumentAnalysis` from the existing document or chapter entry point. Rust and JavaScript
 expose the same voice fields and role-resolution variants. On Node, use `text.slice(...span)`.
 Older saved documents without voice evidence load with an empty `voices` array.
@@ -519,12 +533,11 @@ assignments, each of which can itself include several people. `unknown`, `absent
 `not_applicable` are explicit outcomes. If the engine leaves out a role, it reached no conclusion
 about it. Preserve this distinction in exports and in review interfaces.
 
-- Narrative Lens can pair `story.knowledge` and clause spans with `propositions` for attribution and
-  modality. Use `proposition_links` for causal and temporal relations. Resolve `from` and `to`
+- Pair `story.knowledge` and clause spans with `propositions` for attribution and modality. Use `proposition_links` for causal and temporal relations. Resolve `from` and `to`
   against proposition predicate spans before drawing a conclusion.
-- StoryLogic can persist voice evidence alongside those same source anchors. Preserve the document
-  revision and use the chapter-relative spans when opening an editor location.
-- BluePencil can highlight the ranges in `content`, `reporting`, and `roles[].evidence`.
+- Store voice evidence with the same source anchors and the document revision. Chapter-relative spans
+  open the right place in an editor.
+- An editor can highlight the ranges in `content`, `reporting`, and `roles[].evidence`.
   For a projected speaker or listener, consult the matching dialogue line for any measured confidence.
 
 The dependency-free reader supplies dialogue roles, reported thought, and explicit local writing
@@ -540,6 +553,24 @@ that reads the scene around each English quotation and names its speaker togethe
 works on top of `analyze_document` instead of beside it: `DialogueModel::read` returns a `Context`
 that carries the speakers, and every analysis of that text with that context uses them, so
 listeners, pronouns, facts and story follow from the same answers.
+
+### Install
+
+The npm package brings the model along. For the program and for Rust, unpack
+[`dialogue-model.tar.gz`](https://github.com/writerslogic/narrative-graph/releases/download/v0.11.0/dialogue-model.tar.gz)
+in one of these places. The first that holds a model is used:
+
+1. the folder that the environment variable `NARRATIVE_GRAPH_MODEL` names. The value `off` means no
+   model, and a folder without a working one is an error;
+2. for Node, `dialogue-model` in the package;
+3. `dialogue-model` beside the running program;
+4. `dialogue-model` in the user's data folder: `~/.local/share/narrative-graph` (or under
+   `$XDG_DATA_HOME`) on Linux, `~/Library/Application Support/narrative-graph` on macOS and
+   `%LOCALAPPDATA%\narrative-graph` on Windows.
+
+`DialogueModel::installed` finds it there, loads it once and shares it. `read_document` analyzes a
+document with it, or with Graph alone where none is installed or the text is not English.
+`analyze_document` and `analyzeDocumentNapi` never use a model.
 
 ### Model directory
 
@@ -565,7 +596,7 @@ manifest (`DialogueManifest::from_json`; unknown fields are rejected) has these 
 | `maxTokens` | the fixed token axis of the graph, 256 to 2048 |
 | `stride` | tokens from the start of one window's own text to the next |
 | `rosterSlots` | `24`, the most people one window lists |
-| `paddingTokenId` | `50283` |
+| `paddingTokenId` | the id of the special token of `tokenizer.json` that fills up a window |
 | `inputs` | `ids`, `quote`, `name`, `mention`, `kind`, `linked`, `cue` |
 | `weights` | `model`, `graph` and `nobody`: how the network's chances are weighed with Graph's |
 | `threshold` | the least joined chance at which a speaker is named |
@@ -573,7 +604,8 @@ manifest (`DialogueManifest::from_json`; unknown fields are rejected) has these 
 ### What changes in the analysis
 
 - Each quotation the model read has the speaker the two agree on, or none where nobody reaches the
-  threshold. `confidence` is the joined chance of a named speaker and is absent without one.
+  threshold. `confidence` is the joined chance of a named speaker and is absent without one. A
+  speaker below 0.35 is a [guess](#guesses-and-two-possible-speakers).
 - Speakers and mentions the host supplies in the `Context` still count: a supplied speaker replaces
   the model's under the same rules as it replaces Graph's own.
 - A text in another language than English, and an empty one, get their context back unchanged.
@@ -589,36 +621,48 @@ by default the available cores up to six. No graphics card is used.
 ### Rust
 
 ```rust
-use narrative_graph::{analyze_document_in, Context, DialogueModel, Options};
+use narrative_graph::{read_document, Context, Options};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let model = DialogueModel::load(std::env::var("DIALOGUE_MODEL_DIR")?)?;
-    let (text, options) = (std::fs::read_to_string("chapter.txt")?, Options::default());
-
-    let context = model.read(&text, &options, Context::default())?;
-    let document = analyze_document_in(&text, &options, &context)?;
+    let text = std::fs::read_to_string("chapter.txt")?;
+    let document = read_document(&text, &Options::default(), Context::default())?;
 
     for line in &document.dialogue.lines {
-        println!("{:?} {:?}", line.speaker, line.confidence);
+        println!("{:?} {:?} {:?}", line.speaker, line.confidence, line.possible_speakers);
     }
     Ok(())
 }
 ```
 
-### Node and the command line
+With a model from a folder of your own, or to give its answers to several functions:
 
-No dialogue model is published yet: pass your own directory to `DialogueModel.load`, or its three
-files to `DialogueModel.fromBytes`. `analyzeDocument` takes the same arguments as
-`analyzeDocumentNapi` and blocks the event loop; `analyzeDocumentAsync` runs on the worker pool.
-
-```js
-const { DialogueModel } = require('narrative-graph');
-
-const model = DialogueModel.load(process.env.DIALOGUE_MODEL_DIR);
-const document = await model.analyzeDocumentAsync(text);
+```rust
+let model = DialogueModel::load("/path/to/dialogue-model")?;
+let context = model.read(&text, &options, Context::default())?;
+let document = analyze_document_in(&text, &options, &context)?;
 ```
 
+### Node and the command line
+
+The npm package holds the model in `dialogue-model/`. `readDocument` uses it on the worker pool
+and returns a `Promise`. `DialogueModel.installed()` gives the model itself, or `null` without one,
+and `DialogueModel.load` and `DialogueModel.fromBytes` take another. `analyzeDocument` takes the
+same arguments as `analyzeDocumentNapi` and blocks the event loop; `analyzeDocumentAsync` runs on
+the worker pool.
+
+```js
+const { readDocument } = require('narrative-graph');
+
+const document = await readDocument(text);
+```
+
+On the command line an installed model is used for English without being asked for. `--graph-only`
+leaves it out, and `--dialogue-model` takes one from another folder. It is not used together with
+`--ask`, `--reader-evidence`, `--syntax` or `--parse-local`, which work with Graph alone.
+
 ```bash
+narrative-graph document chapter.txt
+narrative-graph document chapter.txt --graph-only
 narrative-graph document chapter.txt --dialogue-model /path/to/dialogue-model
 ```
 
@@ -767,40 +811,60 @@ for (const quote of analysis.quotes) {
 }
 ```
 
+## Narrative model
+
+`NarrativeModel` (Rust feature `model`) runs [`Writerslogic/narrative-multitask`](https://huggingface.co/Writerslogic/narrative-multitask),
+revision `v2`. It finds named and described people, links pronouns and aliases into characters, and
+names a speaker for each quotation the caller supplies. `NarrativeModel::load` checks the export
+against the SHA-256 digests in its `manifest.json`, and `NarrativeModel::analyze(text, quotes)`
+returns the characters with a confidence for every link.
+
+```bash
+cargo run --release --features model --example narrative_model -- /path/to/export chapter.txt
+```
+
 ## CLI
 
 ```bash
-cargo install narrative-graph --features cli
+cargo install narrative-graph --features cli,model
 narrative-graph extract chapter.txt --min-confidence 0.6 --format json
-narrative-graph document chapter.txt
 narrative-graph extract chapter.txt --selection high-precision
+narrative-graph extract chapter.txt --format graphml > graph.graphml
+narrative-graph document chapter.txt
+narrative-graph document chapter.txt --ask http://127.0.0.1:8080
 ```
 
-Reads a file (or `-` for stdin) and writes candidates as `text` (default) or
-`json` to stdout — useful for a shell pipeline or a CI check without
-embedding the library.
+`extract` reads a file, or `-` for stdin, and writes relations as `text` (the default), `json`,
+`dot` or `graphml`. In the two graph formats each edge carries its relation, is weighted by the
+number of supporting spans, and is marked when the fact is denied.
 
-## Feeding a downstream store
+`document` writes the full analysis as JSON. With `--ask` it writes the first result at once, puts
+the uncertain speakers to the model server at that address, and writes the refined result as a second
+line. Any server with an OpenAI-style chat endpoint works, such as `llama-server`; without one you
+get the first result twice and a warning.
 
-`TripleCandidate` / `NapiTripleCandidate` are plain `(subject, relation,
-object)` facts with no opinion on storage. The shape lines up directly with
-a relational-fact store's write API — for example
-[`holographic-memory`](https://github.com/writerslogic/holographic-memory)'s
-`memorizeTriplet(id, subject, relation, object)`:
+The command line takes no aliases, so in Chinese text it finds only names written with a title
+(王夫人); bare given names such as 黛玉 need `aliases` through the library.
+
+`extract --model /path/to/checkpoint` adds a relation model of your own to the English rules.
+[Training and evaluation](../tests/corpus/README.md#local-student)
+
+## Storing the facts
+
+A candidate is a plain `(subject, relation, object)` fact, so any store will do. With the SQLite that
+comes with Node 22:
 
 ```js
+const { DatabaseSync } = require('node:sqlite')
 const { extractCandidateTriplesNapi } = require('narrative-graph')
-const { HolographicMemorySystem } = require('holographic-memory')
 
-const hms = new HolographicMemorySystem(16384, './storage', { meaningEnabled: true })
-
-const candidates = extractCandidateTriplesNapi(chapterText, { minConfidence: 0.7 })
-for (const [i, c] of candidates.entries()) {
-  await hms.memorizeTriplet(`fact-${i}`, c.subject, c.relation, c.object)
+const db = new DatabaseSync('facts.db')
+db.exec('CREATE TABLE IF NOT EXISTS fact (subject, relation, object, confidence, rule, start, end)')
+const insert = db.prepare('INSERT INTO fact VALUES (?, ?, ?, ?, ?, ?, ?)')
+for (const c of extractCandidateTriplesNapi(chapterText, { minConfidence: 0.7 })) {
+  insert.run(c.subject, c.relation, c.object, c.confidence, c.rule, ...c.span)
 }
 ```
 
-narrative-graph does not depend on `holographic-memory`, or on any store —
-this is one integration pattern, not a requirement. Filter on `confidence`
-before writing, and keep `span`/`rule` alongside the fact in your own store
-if you need to show provenance or support later correction.
+Keep the span and the rule with each fact, so that a reader can check it and a later correction can
+find it.

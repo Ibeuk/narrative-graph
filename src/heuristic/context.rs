@@ -1,3 +1,4 @@
+use super::dialogue::guesses;
 use super::entities::coreference::Sentence;
 use super::entities::register::Register;
 use super::entities::{self, identities, EntityCandidate};
@@ -261,7 +262,6 @@ impl Context {
             .filter(|m| m.confidence >= floor)
             .filter_map(|m| Some((m, known.id(&m.name)?)))
             .collect();
-        // On overlap the surer mention is tried first.
         mentions.sort_by(|(a, _), (b, _)| b.confidence.total_cmp(&a.confidence));
         mentions.sort_by_key(|(m, _)| m.span[0]);
         let mut speakers: Vec<_> = self
@@ -394,13 +394,26 @@ impl<'c> Supplied<'c> {
             let ahead = self.decisions[next..]
                 .iter()
                 .take_while(|d| d.quotes.first().is_some_and(|q| q[0] < line.span[1]));
-            let Some(decision) = ahead.clone().find(|decision| shares(decision)) else {
+            let own = |decision: &&Decision| {
+                let mut quotes = decision.quotes.iter();
+                quotes.any(|quote| line.spoken_spans.contains(quote))
+            };
+            let Some(decision) = ahead
+                .clone()
+                .find(own)
+                .or_else(|| ahead.clone().find(|decision| shares(decision)))
+            else {
                 continue;
             };
             line.speaker.clone_from(&decision.speaker);
             line.confidence = decision.chance;
+            line.possible_speakers.clear();
             if line.speaker.is_none() {
                 line.tag_span = None;
+            } else {
+                let possible = decision.possible.iter();
+                line.possible_speakers =
+                    guesses::likeliest(possible.map(|(who, p)| (who.as_str(), *p)));
             }
             if line.listener == line.speaker {
                 line.listener = None;
@@ -478,9 +491,9 @@ impl<'c> Supplied<'c> {
             let Some((supplied, id)) = found else {
                 continue;
             };
+            line.possible_speakers.clear();
             let chance = match (&line.speaker, line.confidence) {
                 (None, _) => supplied.confidence,
-                // Nothing says how likely this speaker is, so there is nothing to weigh.
                 (Some(_), None) => continue,
                 (Some(speaker), Some(own)) => {
                     let (own, other) = (f64::from(own), f64::from(supplied.confidence));
@@ -530,7 +543,6 @@ pub(super) fn has_blank_line(text: &str) -> bool {
     false
 }
 
-// Exclude quoted vocatives from the evidence used to resolve narrative pronouns.
 pub(super) fn observe_text(register: &mut Register, text: &str, pack: &LanguagePack) {
     let mut carry = super::dialogue::quotes::Carry::new(text, pack);
     for (sent_text, sent_start) in segment::split_sentences(text, pack) {

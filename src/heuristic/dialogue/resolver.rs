@@ -3,6 +3,7 @@ mod decode;
 pub(in crate::heuristic) mod diction;
 pub(in crate::heuristic) mod focus;
 mod model;
+pub(in crate::heuristic) mod patterns;
 mod reconstruct;
 pub(in crate::heuristic) mod reread;
 mod speech;
@@ -174,7 +175,6 @@ pub(crate) fn asserted_aliases(
             let (Some(next), None) = (targets.next(), targets.next()) else {
                 break None;
             };
-            // An unresolved entry also marks an alias on the current path.
             resolutions.insert(name, None);
             path.push(name);
             name = next;
@@ -262,7 +262,6 @@ impl<'a> People<'a> {
                 *count = (*count + 1).min(30);
             }
         }
-        // Pronouns assigned solely from names misread as narration need fresh attribution.
         let lost =
             |id: Identity| original[id] > 0 && self.frequency[id] == 0 && Some(id) != self.narrator;
         let mut discarded = BTreeSet::new();
@@ -385,7 +384,14 @@ fn bind_report_names(
             let Some(&Some(id)) = parts.get(&m.normalized) else {
                 continue;
             };
+            let other_sex = document
+                .register
+                .gender(&m.normalized)
+                .zip(profiles[id].gender)
+                .is_some_and(|(own, full)| own != full);
             if identities::can_reassign(&m.text, &m.normalized, &profiles[id], options)
+                && !other_sex
+                && !names::is_lady_of(&profiles[id].id, &m.normalized)
                 && !inside_single_quote([sentence.start + m.start, sentence.start + m.end])
                 && !document.title_distinguishes(&m.normalized, &profiles[id].id)
                 && crate::heuristic::dialogue::names_quoted_speaker(
@@ -1215,6 +1221,7 @@ fn revise_names(
                     // `separate_wives` has already decided whether “Mrs. Joe” is Mrs. Joe Wexley.
                     let husbands = titled && names::is_wife(full) && !full.ends_with(word);
                     !husbands
+                        && (titled || !names::is_lady_of(full, word))
                         && !document.title_distinguishes(&m.normalized, full)
                         && identities::can_reassign(&m.text, &m.normalized, &profiles[id], options)
                 });
